@@ -1,0 +1,72 @@
+name: Build latest.zip
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - config.json
+      - URLs.txt
+      - .github/workflows/archive.yml
+  schedule:
+    - cron: "0 */4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r backend/requirements.txt
+          python -m playwright install --with-deps chromium
+
+      - name: Build archive
+        run: python run_archive.py --config config.json --urls URLs.txt --out public/latest.zip
+
+      - name: Write landing page
+        run: |
+          SIZE=$(stat -c%s public/latest.zip)
+          cat > public/index.html <<EOF
+          <!doctype html>
+          <meta charset="utf-8">
+          <meta name="viewport" content="width=device-width, initial-scale=1">
+          <title>OfflineSip latest archive</title>
+          <h1>OfflineSip latest archive</h1>
+          <p><a href="latest.zip">Download latest.zip</a> (${SIZE} bytes)</p>
+          <p>Built from this repository's config.json and URLs.txt.</p>
+          EOF
+          touch public/.nojekyll
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
